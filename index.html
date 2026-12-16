@@ -25,8 +25,8 @@
         <span class="spring"></span>
         <span id="status" role="status"></span>
         <span class="divider"></span>
-        <button data-action="import" title="Import plan from JSON" aria-label="Import plan from JSON"><i data-icon="upload"></i><span>Import</span></button>
-        <button data-action="export" title="Export plan to JSON (Ctrl or ⌘ S)" aria-label="Export plan to JSON" class="outline"><i data-icon="download"></i><span>Export JSON</span></button>
+        <button data-action="import" title="Import JSON or compressed JSON" aria-label="Import plan"><i data-icon="upload"></i><span>Import</span></button>
+        <button data-action="exportMenu" title="Export plan or PowerPoint" aria-label="Export" aria-haspopup="true" class="outline"><i data-icon="download"></i><span>Export</span><i data-icon="down"></i></button>
         <button data-action="help" class="square" title="Help & shortcuts" aria-label="Help and shortcuts"><i data-icon="help"></i></button>
     </header>
     <main>
@@ -37,10 +37,7 @@
                 <button data-action="undo" class="square" title="Undo (Ctrl or ⌘ Z)" aria-label="Undo"><i data-icon="undo"></i></button>
                 <button data-action="redo" class="square" title="Redo (Ctrl or ⌘ Shift Z)" aria-label="Redo"><i data-icon="redo"></i></button>
             </div>
-            <div class="split">
-                <button class="primary" data-action="create" title="Add deliverable (N)"><i data-icon="plus"></i><span id="createLabel">Add deliverable</span></button>
-                <button class="primary square" data-action="addMenu" aria-label="More ways to add" title="More ways to add" aria-haspopup="true"><i data-icon="down"></i></button>
-            </div>
+            <button class="primary" data-action="addMenu" aria-haspopup="true"><i data-icon="plus"></i>Add<i data-icon="down"></i></button>
         </div>
         <section id="chart" class="sheet" aria-label="Gantt timeline">
             <div class="tools">
@@ -60,7 +57,7 @@
                 <div class="zoom">
                     <button class="square" data-action="out" title="Zoom out (−)" aria-label="Zoom out"><i data-icon="minus"></i></button>
                     <button class="square" data-action="in" title="Zoom in (+)" aria-label="Zoom in"><i data-icon="plus"></i></button>
-                    <button class="square" data-action="fit" title="Fit all deliverables (F)" aria-label="Fit all deliverables"><i data-icon="fit"></i></button>
+                    <button class="square" data-action="fit" title="Fit whole timeline (F)" aria-label="Fit whole timeline"><i data-icon="fit"></i></button>
                 </div>
                 <span class="divider"></span>
                 <button data-action="view" class="square" title="View options" aria-label="View options" aria-haspopup="true"><i data-icon="sliders"></i></button>
@@ -69,14 +66,20 @@
                 <div class="axisName"><span>Project lines</span><button class="square" data-action="collapse" title="Collapse project names" aria-label="Toggle project names"><i data-icon="panel"></i></button></div>
                 <div id="axis"></div>
             </div>
+            <div id="zoneRow" hidden>
+                <button class="axisName" data-action="annotations" aria-label="Browse zones and callouts"><span>Zones</span><i data-icon="list"></i></button>
+                <div id="zoneAxis"></div>
+            </div>
             <div id="scroll">
                 <div id="board">
                     <div id="rows"></div>
                     <div id="plot" aria-label="Drag empty space to pan. Double-click to create a deliverable.">
                         <div id="grid"></div>
+                        <div id="zones"></div>
                         <div id="marker"></div>
                         <div id="wires"></div>
                         <div id="bars"></div>
+                        <div id="callouts"></div>
                     </div>
                 </div>
             </div>
@@ -107,9 +110,14 @@
     <div id="connect" hidden role="status"><i data-icon="link"></i><span></span><button data-action="cancelLink">Cancel</button></div>
     <div id="toast" role="status" hidden></div>
     <dialog id="dialog" aria-labelledby="modalTitle"></dialog>
-    <input type="file" accept=".json,application/json" id="file" hidden>
+    <input type="file" accept=".json,.gz,.gzip,.json.gz,.zlib,application/json,application/gzip,application/x-gzip" id="file" hidden>
     <noscript>Enable JavaScript in your browser to use Dayline.</noscript>
+    <script src="res/pako.min.js"></script>
     <script src="res/Plan.js"></script>
+    <script src="res/PlanFiles.js"></script>
+    <script src="res/SlidePackage.js"></script>
+    <script src="res/SlideShapes.js"></script>
+    <script src="res/PowerPoint.js"></script>
     <script src="res/Interface.js"></script>
     <script src="res/Timeline.js"></script>
     <script src="res/Editors.js"></script>

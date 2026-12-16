@@ -146,7 +146,8 @@ function Editors(oPlan, oCalendar, oUI, oTimeline, actions)
     this.importPlan = function(data)
     {
         var text = "“" + data.title + "” contains " + data.lines.length + " project lines, " + data.deliverables.length +
-            " deliverables, " + data.dependencies.length + " dependencies and " + data.notes.length +
+            " deliverables, " + data.dependencies.length + " dependencies, " + (data.zones?.length || 0) +
+            " zones, " + (data.callouts?.length || 0) + " callouts and " + data.notes.length +
             " notes. Importing replaces the open plan. You can undo this change.";
         confirm("Import plan?",text,"Import plan",function()
         {
@@ -164,8 +165,9 @@ function Editors(oPlan, oCalendar, oUI, oTimeline, actions)
     this.remove = function(id)
     {
         var obj = oPlan.get(id);
-        var what = obj.lineId ? "deliverable" : obj.from ? "dependency" : obj.author ? "note" : "project line";
-        var label = obj.name || obj.author || actions.target(id);
+        var what = obj.texture ? "zone" : obj.text ? "callout" : obj.lineId ? "deliverable" :
+            obj.from ? "dependency" : obj.author ? "note" : "project line";
+        var label = obj.name || obj.text || obj.author || actions.target(id);
         var removed = oPlan.removeSet(id);
         var counts = [];
         for (var key of ["deliverables","dependencies","notes"])
@@ -222,6 +224,84 @@ function Editors(oPlan, oCalendar, oUI, oTimeline, actions)
         picker.oninput = sync;
         sync();
     }
+
+    this.zone = function(id, date)
+    {
+        var a = oUI.clamp(date ?? Math.floor(oTimeline.centre()) - 3,oCalendar.first,oCalendar.last);
+        var zone = oPlan.get(id) || {
+            id: oPlan.id("zone"), name: "", colour: "#E79421", texture: "plain",
+            start: oCalendar.iso(a), end: oCalendar.iso(Math.min(oCalendar.last,a + 6))
+        };
+        var body = field("name","Zone name",zone.name,100,true,"e.g. Change freeze") +
+            pair(dateField("start","Start date",zone.start),dateField("end","End date (inclusive)",zone.end)) +
+            palette(zone.colour) + '<div class="textures">';
+        for (var texture of ["plain","hatch"])
+        {
+            body += '<label><input type="radio" name="texture" value="' + texture + '"' +
+                (zone.texture === texture ? " checked" : "") + '><span><b class="sample ' + texture + '"></b>' +
+                (texture === "plain" ? "Plain colour" : "Hatched") + '</span></label>';
+        }
+        body += '</div>' + info("The zone shades every project line at 50% opacity. Drag its label to move it or pull an edge to change the dates.");
+        show(id ? "Edit zone" : "Add zone",body,id ? "Save changes" : "Add zone",function()
+        {
+            oPlan.upsert("zones",{
+                id: zone.id, name: value("name"), start: value("start"), end: value("end"),
+                colour: value("colour").toUpperCase(), texture: value("texture")
+            });
+            actions.changed(zone.id);
+        },{ extra: id ? button("remove","trash","Delete",id,"danger") : "" });
+        bindPalette(function(tone) { form.style.setProperty("--tone",tone); });
+    };
+
+    this.callout = function(id, here)
+    {
+        var old = oPlan.get(id);
+        var centre = here || oTimeline.defaultPoint();
+        var position = old ? old.position : here ? oTimeline.offsetPoint(here,85,60) : centre;
+        var pointer = old ? old.pointer : here || oTimeline.offsetPoint(centre,85,60);
+        var body = '<label>Callout text<textarea name="text" rows="3" maxlength="500" required placeholder="e.g. Final approval needed">' +
+            esc(old?.text || "") + '</textarea></label>' + palette(old?.colour || "#5365DB") +
+            pair(dateField("date","Label date",position.date),
+                '<label>Vertical position (%)<input type="number" name="vertical" min="0" max="100" step="any" value="' +
+                Number((position.y * 100).toFixed(2)) + '" required></label>') +
+            '<label class="pointerChoice"><input type="checkbox" name="pointer"' + (pointer ? " checked" : "") +
+            '>Show pointer</label>' + info("Drag the text anywhere on the timeline. Drag the dot separately to point to a date or bar.");
+        show(id ? "Edit callout" : "Add callout",body,id ? "Save changes" : "Add callout",function()
+        {
+            var y = Number(value("vertical"));
+            var next = {
+                ...position, date: value("date"),
+                y: y === Number((position.y * 100).toFixed(2)) ? position.y : y / 100
+            };
+            var callout = {
+                id: id || oPlan.id("callout"), text: value("text"), position: next,
+                pointer: form.elements.pointer.checked ? pointer || oTimeline.offsetPoint(next,85,60) : null,
+                colour: value("colour").toUpperCase()
+            };
+            oPlan.upsert("callouts",callout);
+            actions.changed(callout.id);
+        },{ extra: id ? button("remove","trash","Delete",id,"danger") : "" });
+        bindPalette();
+    };
+
+    this.annotations = function()
+    {
+        var html = '<div class="itemList">';
+        var items = [...oPlan.zones(),...oPlan.callouts()];
+        for (var item of items)
+        {
+            var zone = !!item.texture;
+            var range = zone ? oCalendar.span(item.start,item.end) : oCalendar.full(oPlan.dayOf(item.position));
+            html += '<button type="button" class="listItem" data-action="locate" data-id="' + item.id + '">' +
+                '<b class="colourDot" style="background:' + item.colour + '"></b><span><strong>' +
+                esc(zone ? item.name : item.text) + '</strong><small>' + (zone ? "Zone" : "Callout") + " · " +
+                esc(range) + '</small></span>' + oUI.icon("right",16) + '</button>';
+        }
+        html += '</div>';
+        show("Zones and callouts",items.length ? html : info("This plan has no zones or callouts yet."),null,null,{
+            extra: button("addZone","zone","Zone","","outline") + button("addCallout","callout","Callout","","outline")
+        });
+    };
 
     this.line = function(id)
     {
@@ -567,11 +647,13 @@ function Editors(oPlan, oCalendar, oUI, oTimeline, actions)
         var topics = [
             ["timeline","Plan and navigate","Open the title menu to rename the plan, start a blank one or load the example. Drag empty space to pan. Use the wheel to pan or scroll, Ctrl/⌘ + wheel or pinch to zoom. Click the date range to jump to a date."],
             ["calendar","Edit a deliverable","Double-click a blank date to create a bar. Drag the middle to move it to another date or line. Drag either edge to resize. Dates include both the start and end. Press Esc to cancel a drag."],
+            ["zone","Mark a period","Use Add → Zone to shade a date range. Drag the label above the chart to move the zone or pull an edge to resize. A zone is a visual marker and leaves the schedule unchanged."],
+            ["callout","Annotate the timeline","Use Add → Callout or right-click a date. Drag the text and pointer independently. Click either to edit or delete the callout. Find all annotations in the plan title menu."],
             ["hatch","Colour, labels and agreement","Click or right-click a bar to change its colour, label or hatched dates. A line’s menu lets you rename, reorder or delete it. Bars that overlap stack automatically."],
             ["link","Dependencies","Click a bar, choose Add dependency, then pick the target bar. Click an arrow or its label to edit it. Use Dependencies below the chart to reach every link. Orange indicates a timing conflict. Dates stay under your control."],
             ["chat","Stakeholder notes","Use Notes to record feedback for the plan, a project line, a deliverable or a dependency. The speech bubble in a bar opens its notes. Entries are editable local records. They do not authenticate the author."],
-            ["download","Save and exchange","Dayline keeps one plan in this browser when storage is available. Export JSON to keep a backup or share the plan and all notes. Import checks the file and asks before replacing your plan. There is no live sync or automatic merge."],
-            ["undo","Keyboard shortcuts","N adds a deliverable. T centres today. F fits all bars. + and − zoom. Arrows pan. Ctrl/⌘ + Z undoes, Shift + Ctrl/⌘ + Z redoes and Ctrl/⌘ + S exports. Use ? for help."]
+            ["download","Save and exchange","Export plain or compressed JSON for a complete backup including notes. Import checks either format and asks before replacing your plan. PowerPoint exports the whole timeline as editable shapes and omits stakeholder notes."],
+            ["undo","Keyboard shortcuts","N adds a deliverable or a note in Notes. T centres today. F fits the timeline. + and − zoom. Arrows pan. Ctrl/⌘ + Z undoes, Shift + Ctrl/⌘ + Z redoes and Ctrl/⌘ + S exports JSON. Use ? for help."]
         ];
         var html = topics.map(function([icon,title,text])
         {

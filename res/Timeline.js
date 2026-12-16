@@ -13,6 +13,10 @@ function Timeline(oPlan, oCalendar, oUI, actions)
     var rows = byId("rows");
     var plot = byId("plot");
     var grid = byId("grid");
+    var zones = byId("zones");
+    var zoneRow = byId("zoneRow");
+    var zoneAxis = byId("zoneAxis");
+    var callouts = byId("callouts");
     var bars = byId("bars");
     var marker = byId("marker");
     var wires = byId("wires");
@@ -26,6 +30,7 @@ function Timeline(oPlan, oCalendar, oUI, actions)
     var height = 0;
     var oldHeight = 0;
     var lanes = [];
+    var zoneTracks = new Map();
     var boxes = new Map();
     var comments = new Map();
     var selected = null;
@@ -43,8 +48,30 @@ function Timeline(oPlan, oCalendar, oUI, actions)
     this.view = function() { return { origin: origin, scale: scale, width: width }; };
     this.centre = function() { return origin + width / scale / 2; };
     this.options = function() { return prefs; };
+    this.rowFraction = function()
+    {
+        var last = lanes.at(-1);
+        return last && height ? Math.min(1,(last.top + last.h) / height) : 1;
+    };
     this.source = function() { return linkSource; };
     this.dragging = function() { return !!drag || !!pinch; };
+    this.pointAt = function(clientX, clientY)
+    {
+        var rect = plot.getBoundingClientRect();
+        return oPlan.point(dayAt(clientX - rect.left),(clientY - rect.top) / height);
+    };
+
+    this.defaultPoint = function()
+    {
+        return oPlan.point(oTimeline.centre(),(scroll.scrollTop + scroll.clientHeight / 2) / height);
+    };
+
+    this.offsetPoint = function(point, dx, dy)
+    {
+        var xShift = x(oPlan.dayOf(point)) > width / 2 ? -dx : dx;
+        var yShift = point.y * height - scroll.scrollTop > scroll.clientHeight / 2 ? -dy : dy;
+        return oPlan.point(oPlan.dayOf(point) + xShift / scale,point.y + yShift / height);
+    };
 
     function x(day) { return (day - origin) * scale; }
     function dayAt(px) { return origin + px / scale; }
@@ -52,6 +79,7 @@ function Timeline(oPlan, oCalendar, oUI, actions)
     {
         width = plot.clientWidth;
         axis.style.marginRight = chart.clientWidth - scroll.clientWidth + "px";
+        zoneAxis.style.marginRight = axis.style.marginRight;
     }
 
     function constrain()
@@ -87,20 +115,24 @@ function Timeline(oPlan, oCalendar, oUI, actions)
 
     this.fit = function()
     {
-        var first = Infinity;
-        var last = -Infinity;
-        for (var item of oPlan.data().deliverables)
-        {
-            first = Math.min(first,oCalendar.day(item.start));
-            last = Math.max(last,oCalendar.day(item.end) + 1);
-        }
-        if (!isFinite(first))
+        var extent = oPlan.extent();
+        if (!extent)
         {
             rescale(Math.max(8,width / 84),oCalendar.today() + .5,width / 2);
             return;
         }
-        var span = Math.max(12,(last - first) / .94);
-        rescale(width / span,(first + last) / 2,width / 2);
+        var mid = (extent.start + extent.end) / 2;
+        var pixels = Math.min(width / 12,.94 * width / (extent.end - extent.start));
+        var space = width / 2 - Math.min(width * .32,116);
+        for (var item of oPlan.callouts())
+        {
+            var delta = Math.abs(oPlan.dayOf(item.position) - mid);
+            if (delta > 0)
+            {
+                pixels = Math.min(pixels,space / delta);
+            }
+        }
+        rescale(pixels,mid,width / 2);
     };
 
     function laneAt(clientY)
@@ -109,47 +141,38 @@ function Timeline(oPlan, oCalendar, oUI, actions)
         return lanes.find(row => y >= row.top && y < row.top + row.h);
     }
 
+    function layoutZones()
+    {
+        var ends = [];
+        zoneTracks.clear();
+        for (var zone of [...oPlan.zones()].sort((a,b) => a.start.localeCompare(b.start)))
+        {
+            var track = ends.findIndex(end => end < zone.start);
+            if (track < 0)
+            {
+                track = ends.length;
+            }
+            ends[track] = zone.end;
+            zoneTracks.set(zone.id,track);
+        }
+        zoneRow.hidden = !ends.length;
+        zoneAxis.style.height = 6 + ends.length * 28 + "px";
+    }
+
     function layout()
     {
         var plan = oPlan.data();
-        var grouped = new Map();
         var top = 0;
-        var extra = 0;
         var oldScroll = scroll.scrollTop;
-        lanes = [];
+        lanes = oPlan.lanes();
+        layoutZones();
         boxes.clear();
         comments.clear();
-        for (var line of plan.lines)
-        {
-            grouped.set(line.id,[]);
-        }
-        for (var item of plan.deliverables)
-        {
-            grouped.get(item.lineId).push(item);
-        }
         for (var note of plan.notes)
         {
             comments.set(note.targetId,(comments.get(note.targetId) || 0) + 1);
         }
-        for (var row of plan.lines)
-        {
-            var tasks = grouped.get(row.id);
-            var ends = [];
-            tasks.sort((a,b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
-            for (var task of tasks)
-            {
-                var track = ends.findIndex(end => end < task.start);
-                if (track === -1)
-                {
-                    track = ends.length;
-                }
-                ends[track] = task.end;
-                boxes.set(task.id,{ item: task, track: track });
-            }
-            var count = Math.max(1,ends.length);
-            extra += (count - 1) * TRACK;
-            lanes.push({ row: row, tasks: tasks, count: count });
-        }
+        var extra = lanes.reduce((sum,lane) => sum + (lane.count - 1) * TRACK,0);
         var available = scroll.clientHeight;
         var base = clamp((available - extra) / (lanes.length || 1),64,106);
         var html = "";
@@ -159,10 +182,10 @@ function Timeline(oPlan, oCalendar, oUI, actions)
             lane.top = top;
             lane.y = top + base / 2;
             top += lane.h;
-            for (var taskItem of lane.tasks)
+            for (var box of lane.entries)
             {
-                var box = boxes.get(taskItem.id);
                 box.y = lane.y + box.track * TRACK;
+                boxes.set(box.item.id,box);
             }
             var r = lane.row;
             var name = esc(r.name);
@@ -174,13 +197,14 @@ function Timeline(oPlan, oCalendar, oUI, actions)
                 '<button class="square" data-action="lineMenu" data-id="' + r.id +
                 '" aria-label="Options for ' + name + '" title="Project line options">' + oUI.icon("more") + '</button></div></div>';
         }
-        if (!lanes.length)
+        var annotated = oPlan.zones().length || oPlan.callouts().length;
+        if (!annotated && !lanes.length)
         {
             html = '<div class="empty startPlan">' + oUI.icon("timeline",36) + '<h2>Start your timeline</h2>' +
                 '<p>Add a project line for a team, a phase or a workstream.</p>' +
                 '<button class="primary" data-action="addLine">' + oUI.icon("plus") + 'Add project line</button></div>';
         }
-        else if (!boxes.size)
+        else if (!annotated && !boxes.size)
         {
             html += '<div class="empty firstBar"><p>Double-click a date on a project line or add a deliverable.</p>' +
                 '<button class="outline" data-action="addTask">' + oUI.icon("plus") + 'Add deliverable</button></div>';
@@ -222,19 +246,43 @@ function Timeline(oPlan, oCalendar, oUI, actions)
     {
         var box = boxes.get(id);
         var row = lanes.find(lane => lane.row.id === id);
-        if (!box && !row)
+        var item = oPlan.get(id);
+        if (item?.text)
+        {
+            var day = oPlan.dayOf(item.position);
+            var margin = Math.min(110,width / 3);
+            if (force || x(day) < margin || x(day) > width - margin)
+            {
+                oTimeline.goto(day);
+            }
+            var centre = height * item.position.y;
+            if (force || centre < scroll.scrollTop || centre > scroll.scrollTop + scroll.clientHeight)
+            {
+                scroll.scrollTop = centre - scroll.clientHeight / 2;
+            }
+            return;
+        }
+        if (!box && !row && !item?.texture)
         {
             return;
         }
-        var y = box ? box.y : row.y;
-        if (y < scroll.scrollTop + 22 || y > scroll.scrollTop + scroll.clientHeight - 22)
+        var y = box ? box.y : row?.y;
+        if (item.texture)
+        {
+            var top = 4 + zoneTracks.get(id) * 28;
+            if (top < zoneAxis.scrollTop || top + 24 > zoneAxis.scrollTop + zoneAxis.clientHeight)
+            {
+                zoneAxis.scrollTop = top - 4;
+            }
+        }
+        else if (y < scroll.scrollTop + 22 || y > scroll.scrollTop + scroll.clientHeight - 22)
         {
             scroll.scrollTop = y - scroll.clientHeight / 2;
         }
-        if (box)
+        if (box || item.texture)
         {
-            var a = oCalendar.day(box.item.start);
-            var b = oCalendar.day(box.item.end) + 1;
+            var a = oCalendar.day(item.start);
+            var b = oCalendar.day(item.end) + 1;
             if (force || x(b) < 10 || x(a) > width - 10)
             {
                 var pixels = Math.min(scale,width * .85 / (b - a));
@@ -246,13 +294,13 @@ function Timeline(oPlan, oCalendar, oUI, actions)
     this.select = function(id)
     {
         selected = id;
-        for (var node of plot.querySelectorAll(".selected"))
+        for (var node of chart.querySelectorAll(".selected"))
         {
             node.classList.remove("selected");
         }
         if (id)
         {
-            for (var target of plot.querySelectorAll('[data-id="' + id + '"]'))
+            for (var target of chart.querySelectorAll('[data-id="' + id + '"]'))
             {
                 target.classList.add("selected");
             }
@@ -470,6 +518,77 @@ function Timeline(oPlan, oCalendar, oUI, actions)
         };
     }
 
+    function previewItem(item)
+    {
+        return drag?.preview?.id === item.id ? drag.preview : item;
+    }
+
+    function drawZones()
+    {
+        var bands = "";
+        var tags = "";
+        for (var entry of oPlan.zones())
+        {
+            var zone = previewItem(entry);
+            var a = x(oCalendar.day(zone.start));
+            var b = x(oCalendar.day(zone.end) + 1);
+            if (a >= width || b <= 0)
+            {
+                continue;
+            }
+            var left = Math.max(a,0);
+            var size = Math.max(1,Math.min(width,b) - left);
+            var style = "left:" + left + "px;width:" + size + "px;--tone:" + zone.colour +
+                ";--text:" + oUI.mix(zone.colour,-.58) + ";--fill:" + oUI.mix(zone.colour,.82);
+            var state = (zone.texture === "hatch" ? " hatched" : "") +
+                (zone.id === selected || zone !== entry ? " selected" : "");
+            var title = esc(zone.name + " · " + oCalendar.span(zone.start,zone.end));
+            bands += '<div class="zoneBand' + state + '" data-id="' + zone.id + '" style="' + style + '"></div>';
+            tags += '<button class="zone' + state + (size < 30 ? " tiny" : "") + '" data-id="' + zone.id +
+                '" aria-haspopup="true" aria-label="' + title + '" title="' + title + '" style="' + style +
+                ';top:' + (4 + 28 * zoneTracks.get(zone.id)) + 'px"><span class="ellipsis">' + esc(zone.name) + '</span>' +
+                (a >= 0 ? '<span class="handle start" data-handle="start" title="Drag start date"></span>' : "") +
+                (b <= width ? '<span class="handle end" data-handle="end" title="Drag end date"></span>' : "") + '</button>';
+        }
+        var oldTop = zoneAxis.scrollTop;
+        zoneAxis.innerHTML = tags;
+        zoneAxis.scrollTop = oldTop;
+        zones.innerHTML = bands;
+    }
+
+    function drawCallouts()
+    {
+        var leaders = "";
+        var labels = "";
+        var pins = "";
+        for (var entry of oPlan.callouts())
+        {
+            var item = previewItem(entry);
+            var left = x(oPlan.dayOf(item.position));
+            var y = item.position.y * height;
+            var title = esc(item.text);
+            var state = selected === item.id || item !== entry ? " selected" : "";
+            var style = "--tone:" + item.colour + ";--edge:" + oUI.mix(item.colour,-.2) + ";--fill:" + oUI.mix(item.colour,.91);
+            if (item.pointer)
+            {
+                var tx = x(oPlan.dayOf(item.pointer));
+                var ty = item.pointer.y * height;
+                leaders += '<line x1="' + left + '" y1="' + y + '" x2="' + tx + '" y2="' + ty +
+                    '" stroke="' + oUI.mix(item.colour,-.15) + '" stroke-width="1.7"/>';
+                pins += '<span class="pin' + state + '" data-id="' + item.id + '" title="Drag callout pointer" style="' +
+                    style + ';left:' + tx + 'px;top:' + ty + 'px"></span>';
+            }
+            if (left >= 0 && left <= width)
+            {
+                labels += '<button class="callout' + state + '" data-id="' + item.id + '" aria-haspopup="true" title="' +
+                    title + '" style="' + style + ';left:' + left + 'px;top:' + y +
+                    'px;--before:' + (-left) + 'px;--after:' + (width - left) +
+                    'px;--above:' + (-y) + 'px;--below:' + (height - y) + 'px"><span>' + title + '</span></button>';
+            }
+        }
+        callouts.innerHTML = '<svg width="' + width + '" height="' + height + '">' + leaders + '</svg>' + labels + pins;
+    }
+
     function drawItems()
     {
         var html = "";
@@ -477,7 +596,9 @@ function Timeline(oPlan, oCalendar, oUI, actions)
         var labels = "";
         var draft;
         var conflicts = 0;
-        if (drag && drag.preview)
+        drawZones();
+        drawCallouts();
+        if (drag?.preview?.lineId)
         {
             draft = { item: drag.preview, y: drag.y };
             position(draft);
@@ -557,6 +678,7 @@ function Timeline(oPlan, oCalendar, oUI, actions)
         hint.hidden = true;
         plot.classList.remove("panning");
         axis.classList.remove("panning");
+        zoneAxis.classList.remove("panning");
         for (var row of rows.querySelectorAll(".hoverLine"))
         {
             row.classList.remove("hoverLine");
@@ -565,7 +687,7 @@ function Timeline(oPlan, oCalendar, oUI, actions)
 
     this.cancel = function()
     {
-        if (drag && drag.kind === "pan")
+        if (drag?.kind === "pan" || drag?.item)
         {
             origin = drag.origin;
             scroll.scrollTop = drag.top;
@@ -578,6 +700,17 @@ function Timeline(oPlan, oCalendar, oUI, actions)
     function preview()
     {
         var item = drag.item;
+        if (item.text)
+        {
+            var field = drag.kind === "pin" ? "pointer" : "position";
+            var point = item[field];
+            var day = oPlan.dayOf(point) + (drag.cx - drag.x) / scale + origin - drag.origin;
+            day = clamp(day,dayAt(1),dayAt(width - 1));
+            var y = point.y + (drag.cy - drag.y + scroll.scrollTop - drag.top) / height;
+            drag.preview = { ...item, [field]: oPlan.point(day,y) };
+            drawCallouts();
+            return;
+        }
         var line = drag.kind === "move" ? laneAt(drag.cy) : null;
         var a = oCalendar.day(item.start);
         var b = oCalendar.day(item.end);
@@ -596,6 +729,13 @@ function Timeline(oPlan, oCalendar, oUI, actions)
         {
             b = clamp(b + change,a,oCalendar.last);
         }
+        if (item.texture)
+        {
+            drag.preview = { ...item, start: oCalendar.iso(a), end: oCalendar.iso(b) };
+            dragHint(item.name,a,b);
+            drawZones();
+            return;
+        }
         var task = oPlan.retime(item,a,b,drag.kind === "move");
         if (line)
         {
@@ -607,12 +747,17 @@ function Timeline(oPlan, oCalendar, oUI, actions)
         {
             row.classList.toggle("hoverLine",task.lineId !== item.lineId && row.dataset.line === task.lineId);
         }
-        hint.textContent = oPlan.get(task.lineId).name + "  ·  " + oCalendar.span(task.start,task.end) + "  ·  " +
+        dragHint(oPlan.get(task.lineId).name,a,b);
+        drawItems();
+    }
+
+    function dragHint(name, a, b)
+    {
+        hint.textContent = name + "  ·  " + oCalendar.span(drag.preview.start,drag.preview.end) + "  ·  " +
             (b - a + 1) + (b === a ? " day" : " days");
         hint.hidden = false;
         hint.style.left = clamp(drag.cx - hint.offsetWidth / 2,6,innerWidth - hint.offsetWidth - 6) + "px";
         hint.style.top = Math.max(5,drag.cy - hint.offsetHeight - 33) + "px";
-        drawItems();
     }
 
     function edgeScroll()
@@ -627,16 +772,21 @@ function Timeline(oPlan, oCalendar, oUI, actions)
         var dx = drag.cx - left < 24 ? Math.max(-12,(drag.cx - left - 24) / 3) :
             bounds.right - drag.cx < 24 ? Math.min(12,(drag.cx - bounds.right + 24) / 3) : 0;
         var dy = drag.cy - bounds.top < 19 ? -6 : bounds.bottom - drag.cy < 19 ? 6 : 0;
-        if (dx || (dy && drag.kind === "move"))
+        var vertical = !drag.item.texture && (drag.kind === "move" || drag.kind === "pin");
+        if (dx || (dy && vertical))
         {
             origin += dx / scale;
             constrain();
-            if (drag.kind === "move")
+            if (vertical)
             {
                 scroll.scrollTop += dy;
             }
             drawGrid();
             preview();
+            if (!drag.item.lineId)
+            {
+                drawItems();
+            }
             scrollFrame = requestAnimationFrame(edgeScroll);
         }
     }
@@ -658,7 +808,7 @@ function Timeline(oPlan, oCalendar, oUI, actions)
         }
         actions.dismiss();
         var surface = event.currentTarget;
-        var node = event.target.closest(".bar,.wire,.edgeLabel");
+        var node = event.target.closest(".bar,.wire,.edgeLabel,.zone,.callout,.pin");
         if (event.pointerType === "touch")
         {
             touch.set(event.pointerId,{ x: event.clientX, y: event.clientY });
@@ -676,15 +826,15 @@ function Timeline(oPlan, oCalendar, oUI, actions)
         {
             return;
         }
-        var bar = node && node.classList.contains("bar");
+        var movable = node && node.matches(".bar,.zone,.callout,.pin");
         var kind = "pan";
         if (event.button === 0 && node)
         {
-            kind = bar && !linkSource ? event.target.dataset.handle || "move" : "select";
+            kind = movable && !linkSource ? event.target.dataset.handle || (node.matches(".pin") ? "pin" : "move") : "select";
         }
         drag = {
             pointer: event.pointerId, surface: surface, kind: kind,
-            id: node && node.dataset.id, item: bar && kind !== "pan" && kind !== "select" ? oPlan.get(node.dataset.id) : null,
+            id: node && node.dataset.id, item: movable && kind !== "pan" && kind !== "select" ? oPlan.get(node.dataset.id) : null,
             note: !!event.target.closest(".noteMark"), x: event.clientX, y: event.clientY,
             cx: event.clientX, cy: event.clientY, origin: origin, top: scroll.scrollTop, moved: false
         };
@@ -766,7 +916,7 @@ function Timeline(oPlan, oCalendar, oUI, actions)
         if (d.moved)
         {
             var t = d.preview;
-            if (t && (t.start !== d.item.start || t.end !== d.item.end || t.lineId !== d.item.lineId))
+            if (t && (t.text || t.start !== d.item.start || t.end !== d.item.end || t.lineId !== d.item.lineId))
             {
                 actions.saveDrag(t);
             }
@@ -810,20 +960,16 @@ function Timeline(oPlan, oCalendar, oUI, actions)
     function context(event)
     {
         event.preventDefault();
-        var node = event.target.closest(".bar,.wire,.edgeLabel");
+        var node = event.target.closest(".bar,.wire,.edgeLabel,.zone,.callout,.pin");
         var row = laneAt(event.clientY);
         if (node)
         {
             actions.item(node.dataset.id,event.clientX,event.clientY);
         }
-        else if (row)
-        {
-            var day = Math.floor(dayAt(event.clientX - plot.getBoundingClientRect().left));
-            actions.empty(row.row.id,day,event.clientX,event.clientY);
-        }
         else
         {
-            actions.empty(null,null,event.clientX,event.clientY);
+            var day = Math.floor(dayAt(event.clientX - plot.getBoundingClientRect().left));
+            actions.empty(row?.row.id,day,event.clientX,event.clientY);
         }
     }
 
@@ -835,6 +981,12 @@ function Timeline(oPlan, oCalendar, oUI, actions)
             return;
         }
         var unit = event.deltaMode ? 22 : 1;
+        if (event.currentTarget === zoneAxis && zoneAxis.scrollHeight > zoneAxis.clientHeight &&
+            !event.ctrlKey && !event.metaKey && !event.shiftKey && Math.abs(event.deltaY) > Math.abs(event.deltaX))
+        {
+            actions.dismiss();
+            return;
+        }
         if (event.ctrlKey || event.metaKey)
         {
             event.preventDefault();
@@ -856,7 +1008,7 @@ function Timeline(oPlan, oCalendar, oUI, actions)
         {
             chart.classList.add("compact");
         }
-        for (var surface of [plot,axis])
+        for (var surface of [plot,axis,zoneAxis])
         {
             surface.addEventListener("pointerdown",pointerDown);
             surface.addEventListener("pointermove",pointerMove);
@@ -865,6 +1017,7 @@ function Timeline(oPlan, oCalendar, oUI, actions)
             surface.addEventListener("wheel",wheel,{ passive: false });
         }
         plot.addEventListener("contextmenu",context);
+        zoneAxis.addEventListener("contextmenu",context);
         rows.addEventListener("contextmenu",function(event)
         {
             var row = event.target.closest(".row");
@@ -874,15 +1027,17 @@ function Timeline(oPlan, oCalendar, oUI, actions)
                 actions.line(row.dataset.line,event.clientX,event.clientY);
             }
         });
-        plot.addEventListener("keydown",function(event)
+        function activateItem(event)
         {
-            if (event.key === "Enter" || event.key === " ")
+            if ((event.key === "Enter" || event.key === " ") && event.target.dataset.id)
             {
                 event.preventDefault();
                 var rect = event.target.getBoundingClientRect();
                 actions.item(event.target.dataset.id,rect.left + rect.width / 2,rect.bottom);
             }
-        });
+        }
+        plot.addEventListener("keydown",activateItem);
+        zoneAxis.addEventListener("keydown",activateItem);
         scroll.addEventListener("scroll",function()
         {
             if (!drag)

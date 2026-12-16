@@ -86,10 +86,12 @@ function Plan(oCalendar)
         "FF": "Finish to finish",
         "SF": "Start to finish"
     };
-    this.collections = ["lines","deliverables","dependencies","notes"];
+    this.collections = ["lines","deliverables","dependencies","notes","zones","callouts"];
     this.limit = MAX_BYTES;
     this.copy = function(value) { return JSON.parse(JSON.stringify(value)); };
     this.data = function() { return current; };
+    this.zones = function() { return current.zones || []; };
+    this.callouts = function() { return current.callouts || []; };
     this.get = function(id) { return dataIndex.get(id); };
     this.canUndo = function() { return past.length > 0; };
     this.canRedo = function() { return future.length > 0; };
@@ -177,6 +179,15 @@ function Plan(oCalendar)
                 body: body, createdAt: time, updatedAt: time
             });
         });
+        data.version = 2;
+        data.zones = [{
+            id: "freeze", name: "Code freeze", start: date(64), end: date(73),
+            colour: "#E79421", texture: "hatch"
+        }];
+        data.callouts = [{
+            id: "review", text: "Confirm the final colours", colour: "#5365DB",
+            position: oPlan.point(origin + 54,.085), pointer: oPlan.point(origin + 46,.215)
+        }];
         return data;
     };
 
@@ -215,6 +226,79 @@ function Plan(oCalendar)
         check(oCalendar.valid(item.start) && oCalendar.valid(item.end),where + " needs valid YYYY-MM-DD dates.");
         check(item.start <= item.end,where + " must end on or after the start date.");
     }
+
+    function point(item, where)
+    {
+        fields(item,"date offset y",where);
+        check(oCalendar.valid(item.date),where + " needs a valid date.");
+        check(Number.isFinite(item.offset) && item.offset >= 0 && item.offset < 1,
+            where + " needs an offset within the day.");
+        check(Number.isFinite(item.y) && item.y >= 0 && item.y <= 1,
+            where + " needs a vertical position between 0 and 1.");
+    }
+
+    this.point = function(day, y)
+    {
+        var bounded = Math.min(oCalendar.last + .999999,Math.max(oCalendar.first,day));
+        return {
+            date: oCalendar.iso(Math.floor(bounded)),
+            offset: bounded - Math.floor(bounded),
+            y: Math.min(1,Math.max(0,y))
+        };
+    };
+
+    this.dayOf = function(point) { return oCalendar.day(point.date) + point.offset; };
+
+    this.extent = function()
+    {
+        var start = Infinity;
+        var end = -Infinity;
+        function include(a, b)
+        {
+            start = Math.min(start,oCalendar.day(a));
+            end = Math.max(end,oCalendar.day(b) + 1);
+        }
+        for (var item of [...current.deliverables,...oPlan.zones()])
+        {
+            include(item.start,item.end);
+        }
+        for (var callout of oPlan.callouts())
+        {
+            include(callout.position.date,callout.position.date);
+            if (callout.pointer)
+            {
+                include(callout.pointer.date,callout.pointer.date);
+            }
+        }
+        return isFinite(start) ? { start: start, end: end } : null;
+    };
+
+    // Both the interactive chart and slide export use the same tracks for overlapping bars.
+    this.lanes = function()
+    {
+        var grouped = new Map(current.lines.map(row => [row.id,[]]));
+        for (var item of current.deliverables)
+        {
+            grouped.get(item.lineId).push(item);
+        }
+        return current.lines.map(function(row)
+        {
+            var ends = [];
+            var tasks = grouped.get(row.id);
+            tasks.sort((a,b) => a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
+            var entries = tasks.map(function(task)
+            {
+                var track = ends.findIndex(end => end < task.start);
+                if (track === -1)
+                {
+                    track = ends.length;
+                }
+                ends[track] = task.end;
+                return { item: task, track: track };
+            });
+            return { row: row, entries: entries, count: Math.max(1,ends.length) };
+        });
+    };
 
     function checkGraph(nodes, edges)
     {
@@ -262,11 +346,12 @@ function Plan(oCalendar)
             check(!ids.has(item.id),where + " has a duplicate ID.");
             ids.add(item.id);
         }
-        check(data && data.format === "dayline.gantt" && data.version === 1,
-            "Choose a Dayline JSON contract with format dayline.gantt and version 1.");
-        register(data,"format version id title lines deliverables dependencies notes","Plan");
+        check(data && data.format === "dayline.gantt" && [1,2].includes(data.version),
+            "Choose a Dayline JSON plan with version 1 or 2.");
+        var annotated = data.version === 2;
+        register(data,"format version id title lines deliverables dependencies notes" + (annotated ? " zones callouts" : ""),"Plan");
         text(data.title,120,"Plan title");
-        for (var key of this.collections)
+        for (var key of this.collections.filter(key => Object.hasOwn(data,key)))
         {
             check(Array.isArray(data[key]),key + " must be an array.");
         }
@@ -321,6 +406,27 @@ function Plan(oCalendar)
             targets.add(link.id);
         });
         checkGraph(data.deliverables,data.dependencies);
+        (data.zones || []).forEach(function(zone,i)
+        {
+            var where = "Zone " + (i + 1);
+            register(zone,"id name start end colour texture",where);
+            text(zone.name,100,where + " name");
+            dates(zone,where);
+            colour(zone.colour,where);
+            check(["plain","hatch"].includes(zone.texture),where + " needs a plain or hatched fill.");
+        });
+        (data.callouts || []).forEach(function(callout,i)
+        {
+            var where = "Callout " + (i + 1);
+            register(callout,"id text position pointer colour",where);
+            text(callout.text,500,where + " text");
+            colour(callout.colour,where);
+            point(callout.position,where);
+            if (callout.pointer !== null)
+            {
+                point(callout.pointer,where + " pointer");
+            }
+        });
         data.notes.forEach(function(note,i)
         {
             var where = "Note " + (i + 1);
@@ -346,7 +452,7 @@ function Plan(oCalendar)
         dataIndex = new Map();
         for (var key of oPlan.collections)
         {
-            for (var item of data[key])
+            for (var item of data[key] || [])
             {
                 dataIndex.set(item.id,item);
             }
@@ -384,6 +490,13 @@ function Plan(oCalendar)
     {
         this.change(function(next)
         {
+            // Keep existing plans readable by v1 clients until the first annotation.
+            if (next.version === 1 && (key === "zones" || key === "callouts"))
+            {
+                next.version = 2;
+                next.zones = [];
+                next.callouts = [];
+            }
             var list = next[key];
             var index = list.findIndex(entry => entry.id === item.id);
             if (index < 0)
@@ -449,7 +562,10 @@ function Plan(oCalendar)
         {
             for (var key of oPlan.collections)
             {
-                next[key] = next[key].filter(item => !removed.has(item.id));
+                if (next[key])
+                {
+                    next[key] = next[key].filter(item => !removed.has(item.id));
+                }
             }
         });
     };

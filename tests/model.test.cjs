@@ -152,7 +152,7 @@ test("Longer cycles are rejected even with negative lag",function()
 });
 
 var invalid = [
-    ["unsupported version",data => data.version = 2],
+    ["unsupported version",data => data.version = 3],
     ["extra property",data => data.notes[0].extra = "unsupported"],
     ["invalid calendar date",data => data.deliverables[0].start = "2026-02-30"],
     ["reversed dates",data => data.deliverables[0].end = "2026-01-01"],

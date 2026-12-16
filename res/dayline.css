@@ -67,7 +67,7 @@ button.primary:hover { background: #2247d5; }
 button.primary:disabled { background: var(--blue); }
 .spring { flex: 1; }
 .divider { height: 22px; width: 1px; background: var(--border); flex-shrink: 0; }
-.mast, nav, .brand, #status, .heading, .history, .split, .tools, .dateTools, .scales, .zoom,
+.mast, nav, .brand, #status, .heading, .history, .tools, .dateTools, .scales, .zoom,
 .axisRow, .axisName, .foot, .legend, .legend span, .lineAdd, .rowName, .row, .noteTools, .search { display: flex; align-items: center; }
 .mast {
     height: 68px;
@@ -118,9 +118,6 @@ h1 { overflow: hidden; }
 .history { gap: 3px; }
 .history .square { color: #4a5872; }
 .history svg { width: 20px; height: 20px; }
-.split { border-radius: 9px; box-shadow: 0 2px 3px #1639bc21; }
-.split .primary { border-radius: 9px 0 0 9px; padding: 9px 16px; }
-.split .square { border-radius: 0 9px 9px 0; padding: 0; width: 37px; border-left: 1px solid #ffffff47; align-self: stretch; }
 .sheet {
     background: white;
     border: 1px solid var(--border);
@@ -199,7 +196,7 @@ h1 { overflow: hidden; }
 .rowName .line:hover { color: var(--blue); background: transparent; }
 #plot { position: absolute; inset: 0 0 0 var(--sidebar); }
 #plot.panning, #axis.panning { cursor: grabbing; }
-#grid, #wires, #bars, #marker { pointer-events: none; position: absolute; inset: 0; }
+#grid, #wires, #bars, #marker, #zones, #callouts { pointer-events: none; position: absolute; inset: 0; }
 #grid b { position: absolute; height: 100%; border-left: 1px solid #ebeff5; }
 .weekend { background: #f6f8fb; }
 #grid .weekend { position: absolute; height: 100%; background: #f5f7fb99; }
@@ -261,7 +258,7 @@ h1 { overflow: hidden; }
 .handle { position: absolute; width: 11px; top: 0; bottom: 0; cursor: ew-resize; z-index: 3; }
 .handle.start { left: -2px; }
 .handle.end { right: -2px; }
-.bar:hover .handle::before, .bar.selected .handle::before {
+:is(.bar,.zone):is(:hover,.selected) .handle::before {
     content: "";
     position: absolute;
     background: white;
@@ -273,9 +270,9 @@ h1 { overflow: hidden; }
     left: 50%;
     transform: translate(-50%,-50%);
 }
-.bar.tiny .handle { width: 8px; }
-.bar.tiny .start { left: -7px; }
-.bar.tiny .end { right: -7px; }
+:is(.bar,.zone).tiny .handle { width: 8px; }
+:is(.bar,.zone).tiny .start { left: -7px; }
+:is(.bar,.zone).tiny .end { right: -7px; }
 #plot.linking, #plot.linking .bar, #plot.linking .handle { cursor: crosshair; }
 #plot.linking .bar:hover { box-shadow: 0 0 0 3px var(--blue); }
 .wire { color: #8997ae; }
@@ -314,6 +311,99 @@ h1 { overflow: hidden; }
 .compact .rowName .line { justify-content: center; }
 .compact .axisName span, .compact .rowName .square, .compact .line .ellipsis, .compact .lineAdd span { display: none; }
 
+/* The zone strip carries drag handles so the shaded dates stay available for panning. */
+[data-action="addMenu"] { border-radius: 9px; gap: 7px; box-shadow: 0 2px 3px #1639bc21; }
+[data-action="addMenu"] svg:last-child, [data-action="exportMenu"] svg:last-child { width: 15px; }
+#zoneRow { display: flex; flex: none; align-items: stretch; background: #fafbfe; border-bottom: 1px solid var(--border); }
+#zoneRow .axisName { height: auto; min-height: 0; border-radius: 0; padding-block: 0; }
+#zoneAxis {
+    position: relative;
+    flex: 1;
+    touch-action: none;
+    cursor: grab;
+    max-height: min(94px,16vh);
+    overflow: hidden auto;
+    scrollbar-width: thin;
+    scrollbar-color: #bcc7d9 #f6f8fc;
+}
+#zoneAxis.panning { cursor: grabbing; }
+.zoneBand { position: absolute; inset-block: 0; opacity: .5; background: var(--tone); }
+.zoneBand.hatched, .textures .hatch {
+    background: repeating-linear-gradient(130deg,transparent 0 6px,var(--tone) 6px 8px),var(--fill);
+}
+.zoneBand.selected { box-shadow: inset 0 0 0 2px var(--text); }
+.zone {
+    pointer-events: auto;
+    position: absolute;
+    padding: 0;
+    height: 24px;
+    min-height: 0;
+    border-radius: 5px;
+    cursor: grab;
+    font-size: 11.5px;
+    border: 1px solid var(--tone);
+    color: var(--text);
+    background-color: var(--fill);
+}
+.zone .ellipsis { margin-inline: 8px; }
+.zone.hatched { background-image: repeating-linear-gradient(130deg,#ffffff88 0 5px,transparent 5px 8px); }
+.zone:is(:hover,.selected) { background-color: var(--fill); color: var(--text); box-shadow: 0 0 0 1px var(--tone); z-index: 1; }
+.zone.tiny .ellipsis { margin-inline: 0; }
+.zone.tiny { min-width: 6px; }
+#callouts { z-index: 5; }
+.callout {
+    position: absolute;
+    transform: translate(clamp(var(--before),-50%,calc(var(--after) - 100%)),
+        clamp(var(--above),-50%,calc(var(--below) - 100%)));
+    width: max-content;
+    max-width: min(224px,86%);
+    max-height: min(148px,100%);
+    display: block;
+    overflow: hidden;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    cursor: grab;
+    pointer-events: auto;
+    text-align: left;
+    background: var(--fill);
+    color: var(--ink);
+    box-shadow: 0 2px 7px #18274820;
+    border: 1px solid var(--edge);
+    border-left: 4px solid var(--tone);
+    font-size: 12.5px;
+    line-height: 1.4;
+    padding: 8px 12px;
+}
+.callout span { display: -webkit-box; -webkit-line-clamp: 7; -webkit-box-orient: vertical; overflow: hidden; }
+.callout:is(:hover,.selected) { background: var(--fill); box-shadow: 0 0 0 1px var(--tone),0 3px 12px #18274832; }
+.pin {
+    pointer-events: auto;
+    cursor: move;
+    position: absolute;
+    width: 21px;
+    height: 21px;
+    transform: translate(-50%,-50%);
+    display: grid;
+    place-items: center;
+}
+.pin::before { content: ""; background: var(--edge); border: 2px solid white; box-shadow: 0 0 0 1px var(--edge); border-radius: 50%; width: 7px; height: 7px; }
+.pin:is(:hover,.selected)::before { width: 10px; height: 10px; }
+#plot.linking :is(.callout,.pin) { pointer-events: none; }
+.textures { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.textures label { position: relative; }
+.textures input { position: absolute; inset: 0; opacity: 0; cursor: pointer; margin: 0; height: 100%; }
+.textures span { display: flex; gap: 9px; align-items: center; padding: 10px; border: 1px solid var(--border); border-radius: 8px; }
+.textures .sample { background-color: var(--tone); --fill: white; border-color: var(--tone); }
+.textures .hatch { background-color: white; }
+.textures input:checked + span { border-color: var(--blue); background: var(--focus); color: #284ab8; }
+.textures input:focus-visible + span { outline: 2px solid var(--blue); }
+.body label.pointerChoice { flex-direction: row; align-items: center; gap: 10px; }
+.pointerChoice input { min-height: 0; width: 16px; height: 16px; margin: 0; accent-color: var(--blue); }
+@media (max-width: 560px) {
+    button[data-action="addMenu"] { padding-inline: 9px; gap: 4px; min-height: 34px; }
+    [data-action="exportMenu"] svg:last-child { display: none; }
+}
+
 /* Context menus and transient feedback */
 #popup, #hint, #toast, #connect {
     position: fixed;
@@ -331,12 +421,12 @@ h1 { overflow: hidden; }
     background: white;
     border: 1px solid var(--border);
 }
-#popup > button { width: 100%; justify-content: flex-start; font-size: 13px; font-weight: 500; gap: 11px; }
+#popup > button { white-space: normal; text-align: left; overflow-wrap: anywhere; width: 100%; justify-content: flex-start; font-size: 13px; font-weight: 500; gap: 11px; }
 #popup > button:not(.danger) svg { color: #647592; }
 #popup > button:hover { color: var(--blue); background: #f0f4ff; }
 #popup > button.danger:hover, button.danger:hover { color: var(--danger); background: #fff1f3; }
 #popup small { margin-left: auto; font-size: 11.5px; color: var(--muted); }
-.menuHead { padding: 8px 11px; overflow-wrap: anywhere; letter-spacing: -.15px; }
+.menuHead { max-height: 32vh; overflow-y: auto; padding: 8px 11px; overflow-wrap: anywhere; letter-spacing: -.15px; }
 .menuHead small { display: block; padding-top: 3px; }
 hr { height: 1px; border: 0; background: var(--rule); margin: 5px 3px; }
 #popup .toggle { min-height: 38px; }
@@ -525,7 +615,6 @@ label.search { position: relative; display: flex; justify-content: center; }
     .history .square { width: 29px; }
     #planButton { font-size: 20px; gap: 3px; }
     #planButton svg { width: 16px; }
-    .split .primary { padding: 5px 10px; min-height: 36px; }
     .axisRow { height: 62px; }
     .rowName .lineIcon { width: 28px; height: 28px; }
     .rowName .square { display: none; }
@@ -549,9 +638,6 @@ label.search { position: relative; display: flex; justify-content: center; }
     .mast [data-action=help] { margin-left: 0; }
     #status.unsafe { font-size: 10px; max-width: 49px; line-height: 1.2; }
     #status svg { display: none; }
-    #createLabel { display: none; }
-    .split .primary { padding: 7px; }
-    .split .square { width: 28px; }
     .foot .spring { display: none; }
     .foot { gap: 7px; padding-right: 5px; }
     .legend { flex: 1; justify-content: space-evenly; gap: 3px; }

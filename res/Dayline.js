@@ -5,6 +5,8 @@ function Dayline()
     var oCalendar = new Calendar();
     var oPlan = new Plan(oCalendar);
     var oUI = new Interface();
+    var oPlanFiles = new PlanFiles(oPlan);
+    var oPowerPoint = new PowerPoint(oPlan,oCalendar);
     var byId = oUI.byId;
     var esc = oUI.escape;
     var icon = oUI.icon;
@@ -23,6 +25,7 @@ function Dayline()
     var STORAGE = "dayline.local.v1";
     var timer;
     var popupDay;
+    var popupPoint;
     var storageBlocked = false;
     var noteMode = false;
     var oTimeline = new Timeline(oPlan,oCalendar,oUI,{
@@ -169,8 +172,6 @@ function Dayline()
         noteMode = showNotes;
         chart.hidden = showNotes;
         notebook.hidden = !showNotes;
-        byId("createLabel").textContent = showNotes ? "Add note" : "Add deliverable";
-        byId("createLabel").parentNode.title = (showNotes ? "Add note" : "Add deliverable") + " (N)";
         for (var tab of document.querySelectorAll("nav button"))
         {
             var active = tab.dataset.action === (showNotes ? "notes" : "timeline");
@@ -229,17 +230,17 @@ function Dayline()
         changed(null,id === oPlan.data().id ? null : "fit");
     }
 
-    function saveDrag(task)
+    function saveDrag(item)
     {
         try
         {
-            oPlan.upsert("deliverables",task);
-            changed(task.id);
+            oPlan.upsert(item.texture ? "zones" : item.text ? "callouts" : "deliverables",item);
+            changed(item.lineId ? item.id : null);
         }
         catch (error)
         {
             oTimeline.refresh();
-            oEditors.problem("Could not change dates",error.message);
+            oEditors.problem("Could not move item",error.message);
         }
     }
 
@@ -329,7 +330,21 @@ function Dayline()
         }
         oTimeline.select(id);
         var html;
-        if (item.from)
+        if (item.texture)
+        {
+            html = menuHeading(item.name,oCalendar.span(item.start,item.end)) +
+                button("editZone","edit","Edit zone",id) +
+                button("toggleTexture","hatch",item.texture === "plain" ? "Use hatching" : "Use plain colour",id) +
+                "<hr>" + button("remove","trash","Delete zone",id,"danger");
+        }
+        else if (item.text)
+        {
+            html = menuHeading(item.text,oCalendar.full(oPlan.dayOf(item.position))) +
+                button("editCallout","edit","Edit callout",id) +
+                button("togglePointer","target",item.pointer ? "Remove pointer" : "Add pointer",id) +
+                "<hr>" + button("remove","trash","Delete callout",id,"danger");
+        }
+        else if (item.from)
         {
             html = menuHeading(target(id),oPlan.types[item.type] + (item.label ? " · " + item.label : "")) +
                 button("edge","edit","Edit dependency",id) +
@@ -376,7 +391,17 @@ function Dayline()
     function emptyMenu(id, date, x, y)
     {
         popupDay = date;
+        popupPoint = oTimeline.pointAt(x,y);
         var html = id ? menuHeading(oPlan.get(id).name,oCalendar.full(date)) + button("addHere","plus","Add deliverable here",id) : "";
+        html += button("zoneHere","zone","Start zone here") + button("calloutHere","callout","Add callout here");
+        var day = oCalendar.iso(date);
+        for (var zone of oPlan.zones())
+        {
+            if (zone.start <= day && day <= zone.end)
+            {
+                html += button("editZone","edit","Edit zone · " + zone.name,zone.id);
+            }
+        }
         menu(html + button("addLine","layers","Add project line") + button("addNote","chat","Add note",id || ""),x,y);
     }
 
@@ -389,7 +414,8 @@ function Dayline()
             html += '<button data-action="toggle" data-id="' + key + '" class="toggle" aria-pressed="' +
                 oTimeline.options()[key] + '">' + names[key] + '<b></b></button>';
         }
-        menu(html + "<hr>" + button("list","list","All deliverables") + button("links","connector","All dependencies"),0,0,null,anchor);
+        menu(html + "<hr>" + button("list","list","All deliverables") + button("links","connector","All dependencies") +
+            button("annotations","callout","Zones and callouts"),0,0,null,anchor);
     }
 
     function duplicate(id)
@@ -433,11 +459,11 @@ function Dayline()
             return;
         }
         oTimeline.reveal(id,true);
-        var node = byId("board").querySelector('[data-id="' + id + '"]');
+        var node = chart.querySelector('[data-id="' + id + '"]');
         if (node)
         {
             var rect = node.getBoundingClientRect();
-            if (obj.lineId)
+            if (obj.lineId || obj.text || obj.texture)
             {
                 itemMenu(id,rect.left + rect.width / 2,rect.bottom);
             }
@@ -448,14 +474,13 @@ function Dayline()
         }
     }
 
-    function exportPlan()
+    function download(blob, extension)
     {
         var data = oPlan.data();
-        var blob = new Blob([JSON.stringify(data,null,2) + "\n"],{ type: "application/json" });
         var url = URL.createObjectURL(blob);
         var a = document.createElement("a");
         a.href = url;
-        a.download = (data.title.replace(/[^\p{L}\p{N}_-]+/gu,"-").slice(0,80) || "Dayline") + ".json";
+        a.download = (data.title.replace(/[^\p{L}\p{N}_-]+/gu,"-").slice(0,80) || "Dayline") + extension;
         document.body.append(a);
         a.click();
         a.remove();
@@ -472,13 +497,7 @@ function Dayline()
         }
         try
         {
-            if (incoming.size > oPlan.limit + 1)
-            {
-                throw new Error("Please choose a JSON file of 5 MB or less.");
-            }
-            var data = JSON.parse((await incoming.text()).replace(/^\uFEFF/,""));
-            oPlan.validate(data);
-            oEditors.importPlan(data);
+            oEditors.importPlan(await oPlanFiles.decode(incoming));
         }
         catch (error)
         {
@@ -503,6 +522,7 @@ function Dayline()
             case "plan":
                 menu(button("rename","edit","Rename plan") + button("new","file","New plan") + "<hr>" +
                     button("list","list","All deliverables") + button("links","connector","All dependencies") +
+                    button("annotations","callout","Zones and callouts") +
                     "<hr>" + button("example","timeline","Load example plan"),0,0,null,node);
                 break;
             case "new": oEditors.name(true); break;
@@ -511,7 +531,14 @@ function Dayline()
             case "undo": restore(false); break;
             case "redo": restore(true); break;
             case "import": file.click(); break;
-            case "export": exportPlan(); break;
+            case "exportMenu":
+                menu(button("export","file","JSON plan","","",".json") +
+                    button("gzip","download","Compressed JSON","","",".json.gz") +
+                    "<hr>" + button("pptx","slide","Editable PowerPoint","","",".pptx"),0,0,null,node);
+                break;
+            case "export": download(oPlanFiles.encode(false),".json"); break;
+            case "gzip": download(oPlanFiles.encode(true),".json.gz"); break;
+            case "pptx": download(oPowerPoint.exportPlan(oTimeline.rowFraction()),".pptx"); break;
             case "close": modal.close(); break;
             case "help": oEditors.help(); break;
             case "today": oTimeline.goto(oCalendar.today() + .5); break;
@@ -543,7 +570,34 @@ function Dayline()
                 break;
             case "addMenu":
                 menu(button("addTask","timeline","Deliverable") + button("addLine","layers","Project line") +
-                    button("addLink","link","Dependency") + button("addNote","chat","Stakeholder note"),0,0,null,node);
+                    button("addLink","link","Dependency") + "<hr>" +
+                    button("addZone","zone","Zone") + button("addCallout","callout","Callout") +
+                    "<hr>" + button("addNote","chat","Stakeholder note"),0,0,null,node);
+                break;
+            case "annotations": oEditors.annotations(); break;
+            case "zoneHere": oEditors.zone(null,popupDay); break;
+            case "addZone": oEditors.zone(); break;
+            case "editZone": oEditors.zone(id); break;
+            case "toggleTexture":
+                var zone = oPlan.get(id);
+                oPlan.upsert("zones",{ ...zone, texture: zone.texture === "plain" ? "hatch" : "plain" });
+                changed();
+                break;
+            case "calloutHere": oEditors.callout(null,popupPoint); break;
+            case "addCallout":
+                if (noteMode)
+                {
+                    setPage(false);
+                    update();
+                }
+                oEditors.callout();
+                break;
+            case "editCallout": oEditors.callout(id); break;
+            case "togglePointer":
+                var callout = oPlan.get(id);
+                var pointer = callout.pointer ? null : oTimeline.offsetPoint(callout.position,85,60);
+                oPlan.upsert("callouts",{ ...callout, pointer: pointer });
+                changed();
                 break;
             case "addHere": oEditors.task(null,id,popupDay); break;
             case "addTask": oEditors.task(null,id); break;

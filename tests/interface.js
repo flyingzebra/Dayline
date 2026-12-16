@@ -63,15 +63,16 @@ function InterfaceTests()
 
     function gesture(node, dx = 0, dy = 0)
     {
+        var surface = node.closest("#zoneAxis") || one("#plot");
         var box = rect(node);
         var x = box.left + box.width / 2;
         var y = box.top + box.height / 2;
         point(node,"pointerdown",x,y);
         if (dx || dy)
         {
-            point(one("#plot"),"pointermove",x + dx,y + dy);
+            point(surface,"pointermove",x + dx,y + dy);
         }
-        point(one("#plot"),"pointerup",x + dx,y + dy);
+        point(surface,"pointerup",x + dx,y + dy);
     }
 
     function linksForItem()
@@ -146,7 +147,8 @@ function InterfaceTests()
         set("hatch","none");
         submit();
         check(task("design").unconfirmed.length === 0,"Clear hatch");
-        act("create");
+        act("addMenu");
+        pop("addTask");
         set("name","Delivery");
         set("lineId","line_1");
         set("start",oCalendar.iso(now - 8));
@@ -266,6 +268,89 @@ function InterfaceTests()
         check(!one("#grid .weekend"),"Weekend toggle");
     }
 
+    function annotations()
+    {
+        var before = JSON.stringify(data());
+        var scale = rect(bar("design")).width / 15;
+        act("addMenu");
+        pop("addZone");
+        set("name","Test freeze");
+        set("start",oCalendar.iso(now + 4));
+        set("end",oCalendar.iso(now));
+        one("dialog [type=submit]").click();
+        check(modal() && !one("dialog .error").hidden && JSON.stringify(data()) === before,"Reject reversed zone");
+        set("end",oCalendar.iso(now + 10));
+        one("dialog [value=hatch]").click();
+        submit();
+        var zone = data().zones.at(-1);
+        var tag = '.zone[data-id="' + zone.id + '"]';
+        var band = '.zoneBand[data-id="' + zone.id + '"]';
+        check(data().version === 2 && zone.texture === "hatch" && one(band).classList.contains("hatched"),"Hatched zone");
+        check(Math.abs(rect(one(band)).width - 7 * scale) < 1 && getComputedStyle(one(band)).opacity === "0.5","Inclusive translucent band");
+        check(getComputedStyle(one(band)).pointerEvents === "none","Zone lets clicks through");
+        gesture(one(tag),3 * scale);
+        check(data().zones.at(-1).start === oCalendar.iso(now + 7),"Move zone");
+        gesture(one(tag + " .end"),2 * scale);
+        check(data().zones.at(-1).end === oCalendar.iso(now + 15),"Resize zone");
+        context(one(tag));
+        pop("toggleTexture");
+        check(data().zones.at(-1).texture === "plain","Switch texture");
+        gesture(one(tag));
+        pop("editZone");
+        set("name","Release hold");
+        submit();
+        check(one(tag).textContent.includes("Release hold"),"Edit zone");
+        context(one(tag));
+        pop("remove");
+        submit();
+        check(!one(band),"Delete zone");
+        act("undo");
+        check(!!one(band),"Undo zone deletion");
+        act("addMenu");
+        pop("addCallout");
+        set("text","Check <b>this</b>");
+        submit();
+        var note = data().callouts.at(-1);
+        var label = '.callout[data-id="' + note.id + '"]';
+        var pin = '.pin[data-id="' + note.id + '"]';
+        check(one(label).textContent === note.text && !one(label + " b"),"Escape callout");
+        gesture(one(label),43,58);
+        var moved = data().callouts.at(-1);
+        check(moved.position.date !== note.position.date && moved.position.y > note.position.y &&
+            JSON.stringify(moved.pointer) === JSON.stringify(note.pointer),"Free callout movement");
+        gesture(one(pin),-58,33);
+        check(data().callouts.at(-1).pointer.y > moved.pointer.y,"Move pointer independently");
+        var movedData = JSON.stringify(data());
+        var r = rect(one(label));
+        point(one(label),"pointerdown",r.x,r.y);
+        point(one("#plot"),"pointermove",r.x + 54,r.y);
+        document.dispatchEvent(new KeyboardEvent("keydown",{ key: "Escape", bubbles: true }));
+        point(one("#plot"),"pointerup",r.x + 54,r.y);
+        check(JSON.stringify(data()) === movedData,"Cancel callout drag");
+        context(one(label));
+        pop("togglePointer");
+        check(!one(pin) && data().callouts.at(-1).pointer === null,"Hide pointer");
+        gesture(one(label));
+        pop("editCallout");
+        set("text","Review & approve");
+        submit();
+        check(one(label).textContent === "Review & approve","Edit callout");
+        act("plan");
+        pop("annotations");
+        check(count("dialog .listItem") === data().zones.length + data().callouts.length,"Browse all annotations");
+        act("close","dialog");
+        context(one(label));
+        pop("remove");
+        submit();
+        check(!one(label),"Delete callout");
+        act("undo");
+        check(!!one(label),"Undo callout deletion");
+        context(one("#plot"));
+        pop("calloutHere");
+        check(modal() && one("#modalTitle").textContent === "Add callout","Context callout");
+        act("close","dialog");
+    }
+
     async function upload(text)
     {
         var transfer = new DataTransfer();
@@ -277,6 +362,9 @@ function InterfaceTests()
     async function exchange()
     {
         var captured;
+        var plain;
+        var compressed;
+        var filename;
         var create = URL.createObjectURL;
         var anchorClick = HTMLAnchorElement.prototype.click;
         try
@@ -287,15 +375,24 @@ function InterfaceTests()
                 captured = blob;
                 return create.call(URL,blob);
             };
-            HTMLAnchorElement.prototype.click = function() {};
-            act("export");
+            HTMLAnchorElement.prototype.click = function() { filename = this.download; };
+            act("exportMenu");
+            pop("export");
+            plain = captured;
+            act("exportMenu");
+            pop("gzip");
+            compressed = captured;
+            check(filename.endsWith(".json.gz") && compressed.size < plain.size,"Download compressed JSON");
+            act("exportMenu");
+            pop("pptx");
+            check(filename.endsWith(".pptx") && (await captured.slice(0,2).text()) === "PK","Download editable PowerPoint");
         }
         finally
         {
             HTMLAnchorElement.prototype.click = anchorClick;
             URL.createObjectURL = create;
         }
-        var bytes = await captured.text();
+        var bytes = await plain.text();
         var exported = JSON.stringify(data());
         check(JSON.stringify(JSON.parse(bytes)) === exported,"Export JSON");
         act("plan");
@@ -303,7 +400,8 @@ function InterfaceTests()
         set("title","Blank plan");
         submit();
         check(data().lines.length === 0 && one(".startPlan"),"New blank plan");
-        act("create");
+        act("addMenu");
+        pop("addTask");
         set("line","First line");
         set("name","First deliverable");
         submit();
@@ -313,6 +411,15 @@ function InterfaceTests()
         check(one("#modalTitle").textContent === "Plan not imported" &&
             JSON.stringify(data()) === before,"Reject invalid import");
         act("close","dialog");
+        await upload(compressed.slice(0,-3));
+        check(one("#modalTitle").textContent === "Plan not imported" &&
+            JSON.stringify(data()) === before,"Truncated gzip preserves plan");
+        act("close","dialog");
+        await upload(compressed);
+        check(one("#modalTitle").textContent === "Import plan?" && JSON.stringify(data()) === before,"Detect gzip by content");
+        submit();
+        check(JSON.stringify(data()) === exported,"Compressed round trip with annotations");
+        act("undo");
         await upload(bytes);
         check(one("#modalTitle").textContent === "Import plan?" && JSON.stringify(data()) === before,"Preview import");
         submit();
@@ -334,6 +441,7 @@ function InterfaceTests()
             }
             // Synthetic events do not allocate a native pointer to capture.
             one("#plot").setPointerCapture = function() {};
+            one("#zoneAxis").setPointerCapture = function() {};
             check(data().lines.length === 6 && count(".bar") === 12 && count(".wire") === 5,"Initial chart");
             linksForItem();
             moveBars();
@@ -342,6 +450,7 @@ function InterfaceTests()
             editLinks();
             editNotes();
             navigate();
+            annotations();
             await exchange();
             result = "PASS " + checks + " interface checks";
         }
@@ -353,6 +462,7 @@ function InterfaceTests()
         finally
         {
             delete one("#plot").setPointerCapture;
+            delete one("#zoneAxis").setPointerCapture;
             localStorage.removeItem(storage);
         }
         document.title = result;

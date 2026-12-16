@@ -18,6 +18,9 @@ def inline_style(match):
 
 def inline_script(match):
     source = (ROOT / match[1]).read_text(encoding="utf-8")
+    if match[1] == "res/pako.min.js":
+        licence = (ROOT / "docs" / "Pako-Licence.txt").read_text(encoding="utf-8")
+        source = f"/* {licence} */\n{source}\n"
     if "</script" in source.lower():
         raise ValueError(f"Unexpected closing script tag in {match[1]}")
     return f"<script>\n// {match[1]}\n{source}</script>"
