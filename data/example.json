@@ -1,0 +1,72 @@
+{
+    "format": "dayline.gantt",
+    "version": 1,
+    "id": "site",
+    "title": "Website handover",
+    "lines": [
+        {
+            "id": "design",
+            "name": "Design",
+            "colour": "#8655E9",
+            "icon": "pen"
+        },
+        {
+            "id": "engineering",
+            "name": "Engineering",
+            "colour": "#00A885",
+            "icon": "code"
+        }
+    ],
+    "deliverables": [
+        {
+            "id": "prototype",
+            "lineId": "design",
+            "name": "Interactive prototype",
+            "label": "Prototype",
+            "start": "2027-01-04",
+            "end": "2027-01-15",
+            "colour": "#8655E9",
+            "unconfirmed": []
+        },
+        {
+            "id": "build",
+            "lineId": "engineering",
+            "name": "Implementation",
+            "label": null,
+            "start": "2027-01-18",
+            "end": "2027-02-05",
+            "colour": "#00A885",
+            "unconfirmed": [
+                {
+                    "start": "2027-01-22",
+                    "end": "2027-01-24"
+                },
+                {
+                    "start": "2027-02-02",
+                    "end": "2027-02-05"
+                }
+            ]
+        }
+    ],
+    "dependencies": [
+        {
+            "id": "handover",
+            "from": "prototype",
+            "to": "build",
+            "type": "FS",
+            "label": "Sign-off",
+            "lag": 2
+        }
+    ],
+    "notes": [
+        {
+            "id": "feedback",
+            "targetId": "handover",
+            "author": "Design team",
+            "position": "Proposed",
+            "body": "Allow two calendar days after delivery for review.",
+            "createdAt": "2026-12-10T09:00:00.000Z",
+            "updatedAt": "2026-12-10T09:00:00.000Z"
+        }
+    ]
+}

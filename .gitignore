@@ -1,1 +1,11 @@
 .DS_Store
+
+# Local offline builds
+/Dayline.html
+/Dayline.tests.html
+
+# Local plans and caches
+/data/*
+!/data/example.json
+__pycache__/
+*.pyc

@@ -1,0 +1,135 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "urn:dayline:gantt:v2",
+    "title": "Dayline Gantt plan, version 2",
+    "description": "A complete plan. Dayline also validates references, date ranges, unique IDs, acyclic links and file size.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": ["format","version","id","title","lines","deliverables","dependencies","notes","zones","callouts"],
+    "properties": {
+        "format": { "const": "dayline.gantt" },
+        "version": { "const": 2 },
+        "id": { "$ref": "#/$defs/id" },
+        "title": { "type": "string", "pattern": "\\S", "minLength": 1, "maxLength": 120 },
+        "lines": { "type": "array", "items": { "$ref": "#/$defs/line" } },
+        "deliverables": { "type": "array", "items": { "$ref": "#/$defs/deliverable" } },
+        "dependencies": { "type": "array", "items": { "$ref": "#/$defs/dependency" } },
+        "zones": { "type": "array", "items": { "$ref": "#/$defs/zone" } },
+        "callouts": { "type": "array", "items": { "$ref": "#/$defs/callout" } },
+        "notes": { "type": "array", "items": { "$ref": "#/$defs/note" } }
+    },
+    "$defs": {
+        "id": { "type": "string", "pattern": "^[a-zA-Z0-9_-]{1,80}$" },
+        "date": { "type": "string", "format": "date", "pattern": "^(?!0000)\\d{4}-\\d{2}-\\d{2}$" },
+        "instant": { "type": "string", "format": "date-time", "pattern": "^\\d{4}-\\d\\d-\\d\\dT\\d\\d:\\d\\d:\\d\\d\\.\\d{3}Z$" },
+        "colour": { "type": "string", "pattern": "^#[0-9A-Fa-f]{6}$" },
+        "zone": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id","name","start","end","colour","texture"],
+            "properties": {
+                "id": { "$ref": "#/$defs/id" },
+                "name": { "type": "string", "pattern": "\\S", "minLength": 1, "maxLength": 100 },
+                "start": { "$ref": "#/$defs/date" },
+                "end": { "$ref": "#/$defs/date" },
+                "colour": { "$ref": "#/$defs/colour" },
+                "texture": { "enum": ["plain","hatch"] }
+            }
+        },
+        "point": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["date","offset","y"],
+            "properties": {
+                "date": { "$ref": "#/$defs/date" },
+                "offset": { "type": "number", "minimum": 0, "exclusiveMaximum": 1, "description": "Fraction of a calendar day" },
+                "y": { "type": "number", "minimum": 0, "maximum": 1, "description": "Fraction of the whole chart height from the top" }
+            }
+        },
+        "callout": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id","text","colour","position","pointer"],
+            "properties": {
+                "id": { "$ref": "#/$defs/id" },
+                "text": { "type": "string", "pattern": "\\S", "minLength": 1, "maxLength": 500 },
+                "colour": { "$ref": "#/$defs/colour" },
+                "position": { "$ref": "#/$defs/point" },
+                "pointer": { "anyOf": [ { "$ref": "#/$defs/point" }, { "type": "null" } ] }
+            }
+        },
+        "line": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id","name","colour","icon"],
+            "properties": {
+                "id": { "$ref": "#/$defs/id" },
+                "name": { "type": "string", "pattern": "\\S", "minLength": 1, "maxLength": 80 },
+                "colour": { "$ref": "#/$defs/colour" },
+                "icon": { "enum": ["compass","pen","code","megaphone","shield","rocket","flag","layers","briefcase","chart","target","folder"] }
+            }
+        },
+        "interval": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["start","end"],
+            "properties": {
+                "start": { "$ref": "#/$defs/date" },
+                "end": { "$ref": "#/$defs/date" }
+            }
+        },
+        "deliverable": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id","lineId","name","label","start","end","colour","unconfirmed"],
+            "properties": {
+                "id": { "$ref": "#/$defs/id" },
+                "lineId": { "$ref": "#/$defs/id" },
+                "name": { "type": "string", "pattern": "\\S", "minLength": 1, "maxLength": 160 },
+                "label": {
+                    "description": "Use null for the name and an empty string for no label. Other strings are displayed inside the bar.",
+                    "type": ["string","null"],
+                    "maxLength": 100
+                },
+                "start": { "$ref": "#/$defs/date" },
+                "end": { "$ref": "#/$defs/date" },
+                "colour": { "$ref": "#/$defs/colour" },
+                "unconfirmed": {
+                    "type": "array",
+                    "description": "Chronological, non-overlapping intervals wholly inside the deliverable. All boundaries are inclusive.",
+                    "items": { "$ref": "#/$defs/interval" }
+                }
+            }
+        },
+        "dependency": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id","from","to","type","lag","label"],
+            "properties": {
+                "id": { "$ref": "#/$defs/id" },
+                "from": { "$ref": "#/$defs/id" },
+                "to": { "$ref": "#/$defs/id" },
+                "type": { "enum": ["FS","SS","FF","SF"] },
+                "lag": { "type": "integer", "minimum": -36500, "maximum": 36500 },
+                "label": { "type": "string", "maxLength": 80 }
+            }
+        },
+        "note": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id","targetId","author","position","body","createdAt","updatedAt"],
+            "properties": {
+                "id": { "$ref": "#/$defs/id" },
+                "targetId": {
+                    "description": "A line, deliverable or dependency ID. Null denotes the whole plan.",
+                    "anyOf": [ { "$ref": "#/$defs/id" }, { "type": "null" } ]
+                },
+                "author": { "type": "string", "pattern": "\\S", "minLength": 1, "maxLength": 100 },
+                "position": { "enum": ["Comment","Proposed","Agreed","Concern"] },
+                "body": { "type": "string", "pattern": "\\S", "minLength": 1, "maxLength": 6000 },
+                "createdAt": { "$ref": "#/$defs/instant" },
+                "updatedAt": { "$ref": "#/$defs/instant" }
+            }
+        }
+    }
+}
